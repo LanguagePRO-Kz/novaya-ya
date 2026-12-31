@@ -49,7 +49,7 @@ async function boot(hot) {
     await limit(got, 10000); flushAll();
   }
   ai = window.helper || null; navigator.storage?.persist?.().catch(() => {});
-  await loadRecs(); ready = true; render();
+  await loadRecs(); await loadMy(); ready = true; render();
   SYNC.start({S, flush, render: () => { if (!busy()) { const y = scrollY; render(); scrollTo(0, y); } }, show: syncShow, recs: async () => (await idb(s => s.getAll())).filter(r => r.uid === uid), recPut: r => idb(s => s.put({...r, uid})), recDel: i => idb(s => s.delete(i)), recLoad: loadRecs,
     put: (k, d) => { if (d) { S[k] = d; localStorage.setItem(lk(k), JSON.stringify(d)); } else { delete S[k]; localStorage.removeItem(lk(k)); } }});
   if (c?.use) { c.use('sample').then(x => { ai = x; if (x && /guide|about|start|plan/.test(view()) && !busy()) render(); }).catch(() => {});
@@ -255,8 +255,8 @@ const musicCard = () => `<section class="card" style="margin:22px 0"><h3>Муз�
 function vPractice() {
   const own = g('plan', 'med'), t = ui.tab || 'med', need = NEEDS[ui.need || 'Все'];
   return `<h2>Практики</h2><div class="chips tabs">${TABS.map(([k, n]) => `<button class="chip ${t === k ? 'on' : ''}" aria-pressed="${t === k}" data-a="tab" data-p="${k}">${n}</button>`).join('')}</div>` + ({
-  med: () => `<p>Медитаций с текстом: ${MEDS.length}. ${AUDIO.length ? 'Готовые записи собраны в «Моей подборке», остальные' : 'Каждую'} можно слушать голосом программы или записать своим. Не включай за рулём. Если от практики становится хуже, останови её, открой глаза и осмотрись.</p>
-  <div class="row"><button class="chip ${ui.voice ? 'on' : ''}" aria-pressed="${ui.voice}" data-a="tog" data-p="voice">Голос программы</button></div>${musicCard()}
+  med: () => `<p>Медитаций с текстом: ${MEDS.length}. ${AUDIO.length + MY.length ? 'Готовые записи собраны в «Моей подборке», остальные' : 'Каждую'} можно слушать голосом программы или записать своим. Не включай за рулём. Если от практики становится хуже, останови её, открой глаза и осмотрись.</p>
+  <div class="row"><button class="chip ${ui.voice ? 'on' : ''}" aria-pressed="${ui.voice}" data-a="tog" data-p="voice">Голос программы</button></div>${myCard()}${musicCard()}
   <h3>Что тебе нужно сейчас?</h3><div class="chips" style="margin-bottom:22px">${Object.keys(NEEDS).map(n => `<button class="chip ${(ui.need || 'Все') === n ? 'on' : ''}" aria-pressed="${(ui.need || 'Все') === n}" data-a="need" data-p="${n}">${n}</button>`).join('')}</div>
   <div class="grid">${own && !need ? medCard({id: 'own', t: own.title, d: 'Написана по твоей анкете.', base: 'Личная медитация', min: [5, 10, 15]}) : ''}${(need ? need.map(i => MEDS.find(m => m.id === i)) : MEDS).map(medCard).join('')}</div>`,
   br: () => `<p>Сфера растёт на вдохе и уменьшается на выдохе. Дыши мягко, без усилия, лучше сидя. Закружилась голова или стало неприятно — вернись к обычному дыханию. При беременности, болезнях сердца или лёгких и эпилепсии сначала спроси врача.</p>
@@ -275,7 +275,7 @@ function methodCard(h) {
   ${L.length ? `<div class="lb">Прошлые записи: ${L.length}</div>${L.slice(-5).reverse().map(x => `<details class="pt"><summary>${nice(x.d)}</summary>${h.q.map((q, i) => x.a[i] ? `<small>${q}</small><p style="white-space:pre-wrap">${esc(x.a[i])}</p>` : '').join('')}</details>`).join('')}` : ''}</details>`;
 }
 const medCard = m => `<div class="card med"><div class="ball" style="background:${ball(m.st ? m.st - 1 : m.id === 'own' ? 2 : 0)}" aria-hidden="true"></div><h3>${esc(m.t)}</h3><p>${m.d}</p><small>${m.src ? 'Запись, ' + clock(m.sec) : m.base}${m.st ? '. Этап «' + STAGES[m.st - 1].n + '»' : ''}</small><div class="row">${(m.src ? [] : m.min).map(x => `<button class="chip ${(ui.min[m.id] || m.min[0]) === x ? 'on' : ''}" data-a="min" data-p="${m.id}:${x}">${x} мин</button>`).join('')}<button class="btn" data-a="play" data-p="${m.id}">Начать</button></div>
-  <div class="row own">${m.src && !m.lines.length ? '' : medRecs[m.id] ? `<button class="ghost" data-a="mplay" data-p="${m.id}">Слушать мой голос, ${clock(medRecs[m.id].sec)}</button><button class="ghost" data-a="mrec" data-p="${m.id}">Перезаписать</button>` : `<button class="ghost" data-a="mrec" data-p="${m.id}">Записать своим голосом</button>`}</div></div>`;
+  <div class="row own">${m.src && !m.lines.length ? '' : medRecs[m.id] ? `<button class="ghost" data-a="mplay" data-p="${m.id}">Слушать мой голос, ${clock(medRecs[m.id].sec)}</button><button class="ghost" data-a="mrec" data-p="${m.id}">Перезаписать</button>` : `<button class="ghost" data-a="mrec" data-p="${m.id}">Записать своим голосом</button>`}${!m.my ? '' : ui.mydel === m.id ? `<span>Удалить с устройства?</span><button class="ghost" data-a="mydel" data-p="${m.id}:1">Да</button><button class="ghost" data-a="mydel" data-p=":0">Нет</button>` : `<button class="ghost" data-a="mydel" data-p="${m.id}:0">Удалить</button>`}</div></div>`;
 const clock = t => Math.floor((t || 0) / 60) + ':' + String(Math.floor((t || 0) % 60)).padStart(2, '0');
 const getMed = id => { const o = g('plan', 'med'); return id === 'own' ? o && {id, t: o.title, lines: o.lines, st: 3, min: [5, 10, 15]} : id === 'aff' ? affMed() : MEDS.find(x => x.id === id); };
 // Аффирмации с музыкой: свои слова, а пока их нет, выбранная тема.
@@ -433,6 +433,61 @@ const recOpt = () => { const t = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'au
 let rec = null, recs = [];
 const idb = fn => new Promise((res, rej) => { const o = indexedDB.open('lepestki', 1); o.onupgradeneeded = () => o.result.createObjectStore('rec', {keyPath: 'id'}); o.onerror = () => rej(o.error);
   o.onsuccess = () => { const t = o.result.transaction('rec', 'readwrite'), q = fn(t.objectStore('rec')); t.oncomplete = () => { res(q.result); o.result.close(); }; t.onerror = () => rej(t.error); }; });
+// ---------- мои загруженные записи: отдельная база, в синхронизацию и копию дневника не попадает ----------
+let MY = [];
+const mydb = fn => new Promise((res, rej) => { const o = indexedDB.open('lepestki-my', 1); o.onupgradeneeded = () => o.result.createObjectStore('a', {keyPath: 'id'}); o.onerror = () => rej(o.error);
+  o.onsuccess = () => { const t = o.result.transaction('a', 'readwrite'), q = fn(t.objectStore('a')); t.oncomplete = () => { res(q.result); o.result.close(); }; t.onerror = t.onabort = () => { rej(t.error); o.result.close(); }; }; });
+async function loadMy() {
+  let all; try { all = await mydb(s => s.getAll()); } catch { all = []; }
+  MY.forEach(m => URL.revokeObjectURL(m.src)); for (let i = MEDS.length; i--;) if (MEDS[i].my) MEDS.splice(i, 1);
+  MY = all.filter(a => !AUDIO.some(x => x.id === a.id)).sort((a, b) => a.t.localeCompare(b.t, 'ru')).map(a => ({id: a.id, t: a.t, d: 'Моя запись.', base: '', st: 0, my: true, size: a.blob.size, min: [Math.max(1, Math.round(a.sec / 60))], when: '', src: URL.createObjectURL(a.blob), sec: a.sec, lines: a.text.map(t => ({p: 7, t}))}));
+  MEDS.push(...MY); const ids = [...AUDIO, ...MY].map(a => a.id); if (ids.length) NEEDS['Моя подборка'] = ids; else { delete NEEDS['Моя подборка']; if (ui.need === 'Моя подборка') ui.need = 'Все'; }
+}
+const MIME = {mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav'};
+// Файлы внутри архива zip. Записи берутся кусками, весь архив в память не читается.
+async function unzip(f) {
+  const at = Math.max(0, f.size - 65557), tail = new DataView(await f.slice(at).arrayBuffer()); let e = tail.byteLength - 22;
+  while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw 0;
+  const n = tail.getUint16(e + 10, true), size = tail.getUint32(e + 12, true), off = tail.getUint32(e + 16, true), buf = await f.slice(off, off + size).arrayBuffer(), v = new DataView(buf), out = [];
+  for (let i = 0, p = 0; i < n && p + 46 <= size && v.getUint32(p, true) === 0x02014b50; i++) {
+    const how = v.getUint16(p + 10, true), len = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), name = new TextDecoder().decode(new Uint8Array(buf, p + 46, nl)), lo = v.getUint32(p + 42, true);
+    p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true); if (name.endsWith('/') || name.startsWith('__MACOSX') || (how !== 0 && how !== 8)) continue;
+    out.push({name, get: async () => { const h = new DataView(await f.slice(lo, lo + 30).arrayBuffer()), s = lo + 30 + h.getUint16(26, true) + h.getUint16(28, true), b = f.slice(s, s + len); return how ? new Response(b.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob() : b; }});
+  }
+  return out;
+}
+const lasts = b => new Promise(r => { const a = new Audio(), u = URL.createObjectURL(b), end = s => { clearTimeout(k); a.onloadedmetadata = a.onerror = null; a.removeAttribute('src'); URL.revokeObjectURL(u); r(isFinite(s) && s > 0 ? Math.round(s) : 0); }, k = setTimeout(() => end(0), 15000); a.preload = 'metadata'; a.onloadedmetadata = () => end(a.duration); a.onerror = () => end(0); a.src = u; a.load(); });
+const mySay = m => { ui.mymsg = m; const e = $('#mym'); if (e) e.textContent = m; };
+async function myAdd(files) {
+  if (ui.mybusy) return; ui.mybusy = true; const b = $('[data-a=myadd]'); if (b) b.disabled = true; mySay('Читаю файлы…');
+  const set = {}, bad = []; let secs = {}, n = 0, full = false, texts = 0;
+  try {
+    for (const f of files) {
+      let l; try { l = /\.zip$/i.test(f.name) ? await unzip(f) : [{name: f.name, get: async () => f}]; } catch { bad.push(f.name); continue; }
+      for (const x of l) {
+        const nm = x.name.split('/').pop().normalize('NFC'), i = nm.lastIndexOf('.'), t = nm.slice(0, i).trim(), k = nm.slice(i + 1).toLowerCase(); if (!t) continue;
+        if (nm === 'list.json') { try { secs = JSON.parse(await (await x.get()).text()); } catch {} } else if (MIME[k]) (set[t] ||= {}).a = {...x, k}; else if (k === 'txt') (set[t] ||= {}).x = x; else if (!/\.zip$/i.test(f.name)) bad.push(nm);
+      }
+    }
+    const all = Object.keys(set), total = all.filter(t => set[t].a).length;
+    for (const t of all) {
+      const {a, x} = set[t], id = 'f' + [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(t)))].slice(0, 4).map(c => c.toString(16).padStart(2, '0')).join('');
+      try {
+        const old = await mydb(s => s.get(id)); if (!a && !old) continue;
+        const text = x ? (await (await x.get()).text()).replace(/^\uFEFF/, '').split(/\r?\n/).map(p => p.trim()).filter(Boolean) : old?.text || [];
+        if (!a) { await mydb(s => s.put({...old, text})); texts++; continue; }
+        mySay(`Сохраняю ${n + 1} из ${total}: ${t}`); const blob = new Blob([await (await a.get()).arrayBuffer()], {type: MIME[a.k]}), sec = +secs[t] || await lasts(blob); if (!sec) { bad.push(t); continue; }
+        await mydb(s => s.put({id, t, sec, text, blob})); n++;
+      } catch (e) { if (e?.name === 'QuotaExceededError') { full = true; break; } bad.push(t); }
+    }
+    await loadMy(); if (n) ui.need = 'Моя подборка';
+  } finally {
+    ui.mybusy = false; ui.mymsg = [n ? 'Загружено записей: ' + n + '.' : texts ? 'Тексты обновлены.' : 'Новых записей нет.', full ? 'На устройстве не хватило места, часть записей не поместилась.' : '', bad.length ? 'Не получилось прочитать: ' + bad.slice(0, 5).join(', ') + '.' : ''].filter(Boolean).join(' ');
+    if (view() === 'practice') A.keepy();
+  }
+}
+const myCard = () => `<section class="card pk" style="margin-bottom:22px"><h3>Мои записи с устройства</h3><p>${MY.length ? 'Загружено: ' + MY.length + ', ' + Math.round(MY.reduce((a, m) => a + m.size, 0) / 1048576) + ' МБ. Они в «Моей подборке» и играют без интернета.' : 'Выбери архив с медитациями или файлы mp3. Текст в файле txt с тем же именем появится на экране.'} Записи хранятся только на этом устройстве и никуда не отправляются.</p>
+  <div class="row"><button class="btn" data-a="myadd" ${ui.mybusy ? 'disabled' : ''}>Загрузить мои записи</button><input type="file" id="myfile" multiple hidden accept=".zip,.mp3,.m4a,.aac,.wav,.txt,application/zip,audio/*,text/plain"></div><p class="sm" id="mym" role="status">${esc(ui.mymsg || '')}</p></section>`;
 const loadRecs = async () => { try { const all = (await idb(s => s.getAll())).filter(r => r.uid === uid); [...recs, ...Object.values(medRecs)].forEach(r => URL.revokeObjectURL(r.url)); const u = all.map(r => ({...r, url: URL.createObjectURL(r.blob)})); recs = u.filter(r => !r.med); medRecs = Object.fromEntries(u.filter(r => r.med).map(r => [r.med, r])); } catch { recs = []; medRecs = {}; } };
 function vWords() {
   const fav = g('words', 'fav') || [], own = g('words', 'own') || [], pl = (g('plan', 'affs') || []).map((t, i) => ({id: 'p' + i, t})), all = [...pl, ...own, ...AFFL];
@@ -657,6 +712,8 @@ const A = {
   mus: p => { set('sound', 'kind', p); if (p === 'none') preStop(); const on = pre; if (on) applySound(); else preStart(); render(); refocus('mus', p); }, pre: () => pre ? preStop() : preStart(),
   mrec: studio, mplay, tgo, tclose, tsave, tstop: () => T?.r?.stop(), tpause: () => { if (!T?.r) return; if (T.st === 'rec') { T.r.pause(); T.st = 'pause'; } else { T.r.resume(); T.st = 'rec'; } deck(); $('[data-a=tpause]').focus(); },
   play: p => { if (!P) play(p); }, pstop: stopP, pnext: () => { if (P) { P.skip = true; hush(); } },
+  myadd: () => $('#myfile').click(),
+  mydel: async p => { const [id, yes] = p.split(':'); ui.mydel = yes === '1' ? '' : id; if (yes === '1') { try { await mydb(s => s.delete(id)); ui.mymsg = 'Запись удалена с этого устройства.'; } catch { ui.mymsg = 'Не получилось удалить, попробуй ещё раз.'; } await loadMy(); } A.keepy(); },
   pjump: p => { if (P?.show) seekTo(P, (P.load ? P.want : P.own.currentTime) + +p); },
   ppause: () => { if (!P) return; P.pause = !P.pause; if (P.own && P.load) {} else if (P.own) P.pause ? P.own.pause() : P.own.play().catch(() => {}); else if (P.pause) hush(); P.s?.pause(P.pause); $('#pp').textContent = P.pause ? 'Продолжить' : 'Пауза'; },
   cat: p => { ui.aff = p; render(); refocus('cat', p); },
@@ -693,6 +750,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-a]')
 document.addEventListener('click', e => { if (e.target.type === 'range') e.target.dispatchEvent(new Event('input', {bubbles: true})); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('.wiz input')) A.wz(1); if (e.key === 'Escape' && !T && !P && ui.card && view() === 'map') A.cclose(); if (e.key === 'Escape') { if (T) tclose(); else if (P) stopP(); } if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('svg [data-a]')) { e.preventDefault(); A[e.target.closest('svg [data-a]').dataset.a](e.target.closest('svg [data-a]').dataset.p); }
   if (e.key === 'Tab' && (P || T)) { const b = [...document.querySelectorAll('.player button, .player audio, .player select, .player input, .player .script')], i = b.indexOf(document.activeElement); e.preventDefault(); b[(i + (e.shiftKey ? -1 : 1) + b.length) % b.length].focus(); } });
+document.addEventListener('change', e => { if (e.target.id !== 'myfile' || !e.target.files.length) return; const l = [...e.target.files]; e.target.value = ''; myAdd(l); });
 // Копия дневника: по каждому разделу остаётся более свежая запись.
 document.addEventListener('change', async e => { if (e.target.id !== 'bfile') return; const f = e.target.files[0]; if (!f) return; let m;
   try { const j = JSON.parse(await f.text()), ok = v => v && typeof v === 'object' && !Array.isArray(v); if (j.app !== 'novaya-ya' || !ok(j.data)) throw 0;
