@@ -14,7 +14,7 @@ function save(k) {
 }
 function set(k, f, v) { doc(k)[f] = v; save(k); }
 function flush(k) {
-  if (!dirty[k]) return; clearTimeout(timers[k]);
+  if (!dirty[k]) return; clearTimeout(timers[k]); SYNC.stamp(k, doc(k)); SYNC.soon();
   let local = true; try { localStorage.setItem(lk(k), JSON.stringify(S[k])); } catch { local = false; }
   if (!col) { dirty[k] = 0; status(local ? 'Сохранено на этом устройстве' : 'Не удалось сохранить', !local); return; }
   chain[k] = (chain[k] || Promise.resolve()).then(async () => {
@@ -50,6 +50,8 @@ async function boot(hot) {
   }
   ai = window.helper || null; navigator.storage?.persist?.().catch(() => {});
   await loadRecs(); ready = true; render();
+  SYNC.start({S, flush, render: () => { if (!busy()) { const y = scrollY; render(); scrollTo(0, y); } }, show: syncShow, recs: async () => (await idb(s => s.getAll())).filter(r => r.uid === uid), recPut: r => idb(s => s.put({...r, uid})), recDel: i => idb(s => s.delete(i)), recLoad: loadRecs,
+    put: (k, d) => { if (d) { S[k] = d; localStorage.setItem(lk(k), JSON.stringify(d)); } else { delete S[k]; localStorage.removeItem(lk(k)); } }});
   if (c?.use) { c.use('sample').then(x => { ai = x; if (x && /guide|about|start|plan/.test(view()) && !busy()) render(); }).catch(() => {});
     c.use('dictation').then(x => { micOn(x); if (x && view() === 'guide' && !busy()) render(); }).catch(() => {});
     c.use('tts').then(x => { tts = x; }).catch(() => {}); }
@@ -288,7 +290,7 @@ const text = l => l.map(t => `<p>${esc(t)}</p>`).join('');
 function studio(id) {
   const m = getMed(id); if (!m) return; preStop(); const back = document.activeElement; if (P) stopP();
   T = {id, m, st: 'idle', sec: 0, back, lines: m.lines.map(l => l.t)};
-  $('#pl').innerHTML = `<div class="player studio" role="dialog" aria-modal="true" aria-label="Запись: ${esc(m.t)}"><div class="script" tabindex="0"><h2>${esc(m.t)}</h2><p class="sm">Читай медленно и делай паузу после каждого абзаца. Можно остановиться и продолжить. Запись хранится только на этом устройстве.</p>${text(T.lines)}</div><div class="deck"><div id="tm" role="status"></div><div class="row" id="ctl"></div></div></div>`;
+  $('#pl').innerHTML = `<div class="player studio" role="dialog" aria-modal="true" aria-label="Запись: ${esc(m.t)}"><div class="script" tabindex="0"><h2>${esc(m.t)}</h2><p class="sm">Читай медленно и делай паузу после каждого абзаца. Можно остановиться и продолжить. ${SYNC.on ? 'Запись появится и на других твоих устройствах.' : 'Запись хранится только на этом устройстве.'}</p>${text(T.lines)}</div><div class="deck"><div id="tm" role="status"></div><div class="row" id="ctl"></div></div></div>`;
   deck(); $('#ctl button').focus();
 }
 function deck(msg) {
@@ -301,7 +303,7 @@ async function tgo() {
   const me = T; if (!me || me.st === 'wait') return; me.st = 'wait'; me.sure = false; deck(); flushAll();
   try {
     const st = await navigator.mediaDevices.getUserMedia({audio: true}); if (T !== me) { st.getTracks().forEach(t => t.stop()); return; }
-    const r = me.r = new MediaRecorder(st), ch = []; me.stream = st; me.sec = 0;
+    const r = me.r = new MediaRecorder(st, recOpt()), ch = []; me.stream = st; me.sec = 0;
     r.ondataavailable = e => e.data.size && ch.push(e.data);
     r.onstop = () => { clearInterval(me.iv); st.getTracks().forEach(t => t.stop()); if (T !== me) return; if (me.url) URL.revokeObjectURL(me.url); me.blob = new Blob(ch, {type: r.mimeType}); me.url = URL.createObjectURL(me.blob); me.st = 'done'; deck(); };
     r.start(1000); me.st = 'rec'; let last = Date.now();
@@ -317,8 +319,8 @@ function tclose() {
 }
 async function tsave() {
   const me = T; if (!me?.blob) return;
-  try { await idb(s => s.put({id: 'med:' + uid + ':' + me.id, uid, med: me.id, sec: me.sec, lines: me.lines, title: me.m.t, blob: me.blob})); } catch { deck('Не удалось сохранить: возможно, на устройстве мало места'); return; }
-  await loadRecs(); me.sure = true; if (T === me) tclose(); status('Запись сохранена на этом устройстве');
+  try { await idb(s => s.put({id: 'med:' + uid + ':' + me.id, uid, at: Date.now(), med: me.id, sec: me.sec, lines: me.lines, title: me.m.t, blob: me.blob})); } catch { deck('Не удалось сохранить: возможно, на устройстве мало места'); return; }
+  await loadRecs(); me.sure = true; if (T === me) tclose(); status('Запись сохранена на этом устройстве'); SYNC.soon(300);
 }
 // Перемотка записи. Если сервер не отдаёт файл с середины, один раз загружаем его целиком.
 async function seekTo(me, t) {
@@ -426,6 +428,8 @@ async function silence() {
 }
 
 // ---------- слова ----------
+// Формат, который открывается и на iPhone, и на Android.
+const recOpt = () => { const t = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus'].find(x => MediaRecorder.isTypeSupported?.(x)); return {audioBitsPerSecond: 64000, ...(t && {mimeType: t})}; };
 let rec = null, recs = [];
 const idb = fn => new Promise((res, rej) => { const o = indexedDB.open('lepestki', 1); o.onupgradeneeded = () => o.result.createObjectStore('rec', {keyPath: 'id'}); o.onerror = () => rej(o.error);
   o.onsuccess = () => { const t = o.result.transaction('rec', 'readwrite'), q = fn(t.objectStore('rec')); t.oncomplete = () => { res(q.result); o.result.close(); }; t.onerror = () => rej(t.error); }; });
@@ -438,7 +442,7 @@ function vWords() {
   <section class="card lv" style="margin-bottom:26px"><h3>Аффирмации с музыкой</h3><p>${mine.length ? 'Прозвучат твои слова, дважды и с паузами для повтора.' : 'Пока своих слов нет, прозвучит тема «' + ui.aff + '». Другую можно выбрать в подборке ниже.'}</p><div class="row">${[3, 5, 10].map(x => `<button class="chip ${(ui.min.aff || 3) === x ? 'on' : ''}" aria-pressed="${(ui.min.aff || 3) === x}" data-a="min" data-p="aff:${x}">${x} мин</button>`).join('')}<button class="btn" data-a="play" data-p="aff">Слушать</button>${medRecs.aff ? `<button class="ghost" data-a="mplay" data-p="aff">Мой голос, ${clock(medRecs.aff.sec)}</button>` : ''}<button class="ghost" data-a="mrec" data-p="aff">${medRecs.aff ? 'Перезаписать' : 'Прочитать своим голосом'}</button></div></section>
   <div class="two"><section><h3>Мои слова</h3>${mine.length ? mine.map(a => line(a, own.includes(a))).join('') : '<p class="sm">Пока пусто. Возьми три фразы из списка или напиши свою.</p>'}
   <div class="card" style="margin-top:18px"><label for="newaff">Своя фраза</label><input type="text" id="newaff" placeholder="Я учусь…"><div class="row"><button class="btn" data-a="addaff">Добавить</button></div></div>
-  <div class="card" style="margin-top:18px"><h3>Записать своим голосом</h3><p class="sm">Прочитай свои слова вслух, медленно, с паузами. Запись остаётся только на этом устройстве.</p><div class="row"><button class="btn" data-a="rec">${rec ? 'Остановить запись' : 'Записать'}</button>${rec ? '<span class="err">Идёт запись</span>' : ''}</div>${ui.recErr ? `<p class="err">${ui.recErr}</p>` : ''}
+  <div class="card" style="margin-top:18px"><h3>Записать своим голосом</h3><p class="sm">Прочитай свои слова вслух, медленно, с паузами. ${SYNC.on ? 'Запись появится и на других твоих устройствах.' : 'Запись остаётся только на этом устройстве.'}</p><div class="row"><button class="btn" data-a="rec">${rec ? 'Остановить запись' : 'Записать'}</button>${rec ? '<span class="err">Идёт запись</span>' : ''}</div>${ui.recErr ? `<p class="err">${ui.recErr}</p>` : ''}
   ${recs.map(r => `<div style="margin-top:12px"><small>${new Date(r.id).toLocaleString('ru', {dateStyle: 'medium', timeStyle: 'short'})}</small><audio controls loop src="${r.url}" style="width:100%"></audio><button data-a="delrec" data-p="${r.id}">Удалить запись</button></div>`).join('')}</div></section>
   <section>${pl.length ? `<h3>Написаны для тебя</h3>${pl.map(a => line(a)).join('')}<br>` : ''}<h3>Подборка</h3><div class="chips">${Object.keys(AFFS).map(c => `<button class="chip ${ui.aff === c ? 'on' : ''}" data-a="cat" data-p="${c}">${c}</button>`).join('')}</div>${AFFL.filter(a => a.c === ui.aff).map(a => line(a)).join('')}</section></div>`;
 }
@@ -491,17 +495,24 @@ async function send(t) {
   ui.busy = ''; if (view() === 'guide') { const d = $('#say')?.value; render(); if (d) $('#say').value = d; $('#log').lastElementChild?.scrollIntoView({block: 'nearest'}); }
 }
 
+// ---------- телефон и планшет ----------
+const syncLine = () => SYNC.msg || (SYNC.last ? 'Всё синхронизировано, ' + new Date(SYNC.last).toLocaleTimeString('ru', {hour: '2-digit', minute: '2-digit'}) : '');
+function syncShow() { const e = $('#syncm'); if (e) e.textContent = syncLine(); }
+const syncCard = () => `<section class="card lv" style="margin-top:32px"><h3>Телефон и планшет</h3>${SYNC.on
+  ? `<p>Дневник, план и записи голоса общие на всех устройствах с этим кодом. Запиши его: если потерять и код, и устройства, прочитать записи из облака будет нельзя.</p>${ui.code ? `<p class="quote" style="overflow-wrap:anywhere">${SYNC.code}</p>` : ''}<p id="syncm" class="sm" role="status">${syncLine()}</p><div class="row"><button class="btn" data-a="scopy">Скопировать код</button><button class="ghost" data-a="tog" data-p="code">${ui.code ? 'Спрятать код' : 'Показать код'}</button><button class="ghost" data-a="snow">Обновить сейчас</button><button class="ghost" data-a="sleave">Отключить на этом устройстве</button></div>`
+  : `<p>Запишешь голос на телефоне, и он появится на планшете. Дневник и план тоже станут общими. Всё шифруется кодом прямо на устройстве, без кода прочитать записи нельзя.</p><div class="row"><button class="btn" data-a="snew" ${ui.sb ? 'disabled' : ''}>Включить и получить код</button></div><label for="scode">Уже есть код с другого устройства</label><input type="text" id="scode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKMN-PQRS-TVWX"><div class="row"><button class="ghost" data-a="sjoin" ${ui.sb ? 'disabled' : ''}>Подключить это устройство</button></div><p id="syncm" class="${ui.serr ? 'err' : 'sm'}" role="status">${ui.serr || ''}</p>`}</section>`;
+
 // ---------- анкета ----------
 function vAbout() {
   const p = S.plan;
   return `<h2>Обо мне</h2>
   ${p?.letter ? `<div class="card pk" style="margin-bottom:28px"><p style="white-space:pre-wrap">${esc(p.letter)}</p><div class="lb">Что тебе сейчас ближе</div>${(p.focus || []).map(f => { const x = SUBS.find(s => s.id === f.id); return x ? `<p><button class="ghost" data-a="open" data-p="${x.id}">${x.n}</button><br>${esc(f.why)}</p>` : ''; }).join('')}<div class="row"><button class="btn" data-a="go" data-p="today">Открыть дневник</button><button class="ghost" data-a="play" data-p="own">Моя медитация</button><button class="ghost" data-a="go" data-p="words">Мои аффирмации</button></div></div>` : ''}
-  <p>Отвечай коротко и только на то, на что хочется. ${col ? 'Ответы лежат в личной части твоего аккаунта, другие люди на этой странице их не видят.' : 'Ответы хранятся только на этом устройстве, поэтому иногда сохраняй копию внизу страницы.'}</p>
+  <p>Отвечай коротко и только на то, на что хочется. ${col ? 'Ответы лежат в личной части твоего аккаунта, другие люди на этой странице их не видят.' : SYNC.on ? 'Ответы хранятся на твоих устройствах, а в облаке лежат зашифрованными.' : 'Ответы хранятся только на этом устройстве, поэтому иногда сохраняй копию внизу страницы.'}</p>
   <div class="two"><section class="card">${field('me', 'name', 'Как к тебе обращаться', '', 'input')}<div class="lb">Что сейчас важнее всего</div>${chips('me', 'spheres', SPHERES, 1)}${field('me', 'now', 'Как тебе живётся сейчас')}${field('me', 'want', 'Чего хочется в этом году')}${field('me', 'stop', 'Что обычно останавливает')}${field('me', 'fill', 'Что тебя наполняет', 'Люди, места, занятия')}${Q.goal()}${Q.why()}${Q.sign()}${Q.proud()}${Q.support()}</section>
   <section class="card">${Q.load()}${Q.react()}${Q.inner()}${Q.helps()}${Q.sleep()}${Q.exp()}${Q.morn()}${Q.even()}<div class="lb">Какой тон тебе ближе</div>${chips('me', 'tone', ['Нежный', 'Спокойный и простой', 'Образный', 'Бодрый'])}<div class="lb">Какой взгляд ближе</div>${chips('me', 'faith', ['Светский', 'Духовный', 'Религиозный', 'Смешанный'])}${field('me', 'body', 'Что учесть про тело', 'Например, нельзя долго лежать на спине')}${field('me', 'avoid', 'Какие темы и слова не трогать')}</section></div>
   <h3 style="margin-top:32px">Программа под тебя</h3><p>По анкете соберётся план на 30 дней. ${ai ? 'Claude также напишет разбор, личную медитацию, десять аффирмаций и задания для дневника. Для этого ответы будут переданы Claude.' : 'Он составляется прямо на этом устройстве, ответы никуда не отправляются.'}</p>
   <div class="row"><button class="btn" data-a="make" ${ui.busy ? 'disabled' : ''}>${ui.busy === 'make' ? 'Читаю ответы и пишу, это займёт несколько минут…' : S.month ? 'Собрать заново' : 'Собрать мой план'}</button>${S.month ? '<button class="ghost" data-a="go" data-p="plan">Мой план</button>' : ''}<button class="ghost" data-a="wz0">Пройти вопросы по одному</button></div>${ui.err ? `<p class="err">${esc(ui.err)}</p>` : ''}
-  <h3 style="margin-top:32px">Мои записи</h3><div class="row"><button class="ghost" data-a="bsave">Сохранить копию</button><button class="ghost" data-a="bload">Загрузить копию</button><input type="file" id="bfile" accept=".json,application/json" hidden><button class="ghost" data-a="copy">Скопировать текстом</button>${ui.wipe ? `<span>Удалить все ответы, дневник и беседу навсегда?</span><button class="btn" data-a="wipe2">Да, удалить</button><button class="ghost" data-a="wipe0">Оставить</button>` : `<button class="ghost" data-a="wipe1">Удалить всё</button>`}</div><p id="copied" class="sm" role="status"></p><p class="sm">Копия переносит дневник, анкету и план на другое устройство. Записи голоса в неё не входят.</p>
+  ${SYNC.ready || SYNC.on ? syncCard() : ''}<h3 style="margin-top:32px">Мои записи</h3><div class="row"><button class="ghost" data-a="bsave">Сохранить копию</button><button class="ghost" data-a="bload">Загрузить копию</button><input type="file" id="bfile" accept=".json,application/json" hidden><button class="ghost" data-a="copy">Скопировать текстом</button>${ui.wipe ? `<span>Удалить все ответы, дневник и записи голоса навсегда${SYNC.on ? ' на всех твоих устройствах' : ''}?</span><button class="btn" data-a="wipe2">Да, удалить</button><button class="ghost" data-a="wipe0">Оставить</button>` : `<button class="ghost" data-a="wipe1">Удалить всё</button>`}</div><p id="copied" class="sm" role="status"></p><p class="sm">Копия сохраняет дневник, анкету и план в файл. Записи голоса в неё не входят.</p>
   <p class="sm">Программа для самопознания, не лечение. Если тяжело дольше двух недель или есть мысли причинить себе вред, обратись к врачу или психологу, а в опасности звони 112.</p>`;
 }
 const LOAD = ['Тревога', 'Усталость', 'Самокритика', 'Раздражение', 'Сравнение с другими', 'Откладывание', 'Одиночество', 'Плохой сон', 'Трудно говорить «нет»', 'Мысли о деньгах'];
@@ -653,10 +664,10 @@ const A = {
   addaff: () => { const t = $('#newaff').value.trim(); if (!t) return; const id = 'o' + Date.now(); set('words', 'own', [...(g('words', 'own') || []), {id, t}]); set('words', 'fav', [...(g('words', 'fav') || []), id]); render(); $('#newaff').focus(); },
   delaff: p => { set('words', 'own', (g('words', 'own') || []).filter(a => a.id !== p)); set('words', 'fav', (g('words', 'fav') || []).filter(x => x !== p)); render(); },
   rec: async () => { ui.recErr = ''; if (rec) { rec.stop(); return; }
-    try { const st = await navigator.mediaDevices.getUserMedia({audio: true}), r = new MediaRecorder(st), ch = []; r.ondataavailable = e => ch.push(e.data);
-      r.onstop = async () => { st.getTracks().forEach(t => t.stop()); rec = null; try { await idb(s => s.put({id: Date.now(), uid, blob: new Blob(ch, {type: r.mimeType})})); } catch { ui.recErr = 'Не удалось сохранить запись на устройстве.'; } await loadRecs(); if (view() === 'words') render(); };
+    try { const st = await navigator.mediaDevices.getUserMedia({audio: true}), r = new MediaRecorder(st, recOpt()), ch = []; r.ondataavailable = e => ch.push(e.data);
+      r.onstop = async () => { st.getTracks().forEach(t => t.stop()); rec = null; try { await idb(s => s.put({id: Date.now(), uid, blob: new Blob(ch, {type: r.mimeType})})); } catch { ui.recErr = 'Не удалось сохранить запись на устройстве.'; } await loadRecs(); SYNC.soon(300); if (view() === 'words') render(); };
       rec = r; r.start(); } catch { ui.recErr = 'Микрофон здесь недоступен. Можно записать голос в диктофоне телефона.'; } render(); },
-  delrec: async p => { try { await idb(s => s.delete(+p)); } catch {} await loadRecs(); render(); },
+  delrec: async p => { try { await idb(s => s.delete(+p)); SYNC.gone([], [p]); } catch {} await loadRecs(); render(); },
   gadd: () => { const id = 'g' + Date.now(); set('goals', 'list', [...(g('goals', 'list') || []), id]); render(); $('#goals_' + id + 'w').focus(); },
   gdone: p => { set('goals', p + 'd', g('goals', p + 'd') ? 0 : today()); render(); refocus('gdone', p); }, gdel: p => { set('goals', 'list', g('goals', 'list').filter(x => x !== p)); render(); },
   talk: p => { go('guide'); const s = STAGES[p - 1]; setTimeout(() => { const e = $('#say'); if (e) { e.value = `Хочу поговорить об этапе «${s.n}»: ${s.q}`; e.focus(); } }, 60); },
@@ -665,7 +676,11 @@ const A = {
   make, wipe1: () => { ui.wipe = true; render(); }, wipe0: () => { ui.wipe = false; render(); },
   wipe2: async () => { ui.wipe = false; let ok = true; const ks = Object.keys(S); ks.forEach(k => { clearTimeout(timers[k]); dirty[k] = 0; });
     for (const k of ks) { try { await chain[k]; if (col) await col.doc(k).delete(); localStorage.removeItem(lk(k)); delete S[k]; } catch { ok = false; } }
-    for (const r of [...recs, ...Object.values(medRecs)]) try { await idb(s => s.delete(r.id)); } catch { ok = false; } recs = []; medRecs = {}; render(); status(ok ? 'Записи удалены' : 'Удалилось не всё, попробуй ещё раз', !ok); },
+    for (const r of [...recs, ...Object.values(medRecs)]) try { await idb(s => s.delete(r.id)); } catch { ok = false; } SYNC.gone(ks, [...recs, ...Object.values(medRecs)].map(r => r.id)); recs = []; medRecs = {}; render(); status(ok ? 'Записи удалены' : 'Удалилось не всё, попробуй ещё раз', !ok); },
+  snew: async () => { if (ui.sb) return; ui.sb = ui.code = true; ui.serr = ''; await SYNC.create(); ui.sb = false; if (view() === 'about') A.keepy(); },
+  sjoin: async () => { if (ui.sb) return; const c = $('#scode').value; ui.sb = true; $('#syncm').textContent = 'Подключаю…'; ui.serr = await SYNC.join(c); ui.sb = false; if (view() !== 'about') return; A.keepy(); if (ui.serr) { $('#scode').value = c; $('#scode').focus(); } },
+  scopy: async () => { try { await navigator.clipboard.writeText(SYNC.code); $('#syncm').textContent = 'Код скопирован'; } catch { ui.code = true; A.keepy(); } },
+  snow: () => SYNC.now(), sleave: () => { SYNC.leave(); ui.code = false; A.keepy(); }, keepy: () => { const y = scrollY; render(); scrollTo(0, y); },
   cards: () => { ui.tab = 'cards'; go('practice'); }, bload: () => $('#bfile').click(),
   bsave: async () => {
     flushAll(); const f = new File([JSON.stringify({app: 'novaya-ya', v: 1, made: today(), data: S})], 'novaya-ya-' + today() + '.json', {type: 'application/json'}), say = t => { if ($('#copied')) $('#copied').textContent = t; };
@@ -681,7 +696,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.ma
 // Копия дневника: по каждому разделу остаётся более свежая запись.
 document.addEventListener('change', async e => { if (e.target.id !== 'bfile') return; const f = e.target.files[0]; if (!f) return; let m;
   try { const j = JSON.parse(await f.text()), ok = v => v && typeof v === 'object' && !Array.isArray(v); if (j.app !== 'novaya-ya' || !ok(j.data)) throw 0;
-    let n = 0; for (const k in j.data) if (/^[a-z0-9-]+$/.test(k) && ok(j.data[k]) && (j.data[k].at || 0) > (S[k]?.at || 0)) { localStorage.setItem(lk(k), JSON.stringify(j.data[k])); S[k] = j.data[k]; dirty[k] = 0; n++; }
+    let n = 0; for (const k in j.data) if (/^[a-z0-9-]+$/.test(k) && ok(j.data[k])) { flush(k); const m = SYNC.merge(S[k], j.data[k]); if (!m || SYNC.norm(m) === SYNC.norm(S[k])) continue; m.at = Date.now(); SYNC.stamp(k, m); localStorage.setItem(lk(k), JSON.stringify(m)); S[k] = m; dirty[k] = 0; n++; } SYNC.soon(300);
     m = n ? 'Копия загружена' : 'На этом устройстве записи уже свежее'; } catch { m = 'Не получилось прочитать этот файл'; }
   render(); if ($('#copied')) $('#copied').textContent = m; });
 // iPhone разрешает голос только после касания, поэтому первое касание его будит.
